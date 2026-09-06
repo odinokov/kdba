@@ -1,5 +1,12 @@
 # kdba — Klemera–Doubal Biological Age
 
+![version](https://img.shields.io/badge/version-0.1.0-blue)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![mypy](https://img.shields.io/badge/mypy-strict-blue)
+[![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+![tests](https://img.shields.io/badge/tests-29%20passing-brightgreen)
+![kdm0 parity](https://img.shields.io/badge/BioAge%20kdm0%20parity-%3C1e--12-brightgreen)
+
 Numerically validated Python implementation of the Klemera & Doubal (2006)
 biological age estimators, with bit-parity modes for both algorithms found in
 the R [BioAge](https://github.com/dayoonkwon/BioAge) package lineage.
@@ -101,7 +108,6 @@ Reproduce: install R pkgs `dplyr`, `survey`; put `NHANES3.rda`/`NHANES4.rda`
     validation/kdm_calc_2020.R  vendored upstream @ 08b13654 (unmodified)
     validation/make_golden.R    golden generator + kdm0 gate
     validation/validate.py      full-NHANES end-to-end gates (standalone)
-    CHANGELOG.md                what changed vs the original research code, and why
 
 ## References
 
