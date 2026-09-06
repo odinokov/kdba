@@ -114,6 +114,10 @@ The two vendored R files are unmodified source from
 included solely as the validation reference; the Python package itself is an
 independent implementation of the published method.
 
+This repo was produced from the original research code via the
+[research-to-package](https://github.com/odinokov/research-to-package/)
+workflow.
+
 ## References
 
 - Klemera P, Doubal S. *A new approach to the concept and computation of biological age.* Mech Ageing Dev 2006;127:240–248. doi:10.1016/j.mad.2005.10.004
