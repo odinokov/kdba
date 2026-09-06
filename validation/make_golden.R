@@ -16,7 +16,7 @@
 # upstream drift, established empirically; its goldens are generated fresh here.
 #
 # Outputs:
-#   validation/fixtures/  (committed)  small deterministic fixtures for pytest
+#   tests/fixtures/  (committed)  small deterministic fixtures for pytest
 #   validation/out/       (gitignored) full-NHANES goldens for validate.py
 #   data/*_bridge.csv.gz  (gitignored) NHANES columns for Python without an .rda reader
 #
@@ -97,8 +97,8 @@ fx_te_dat <- lapply(list(f = 2, m = 1), function(g)
   NHANES4 %>% filter(gender == g) %>% arrange(sampleID) %>% slice(1:400))
 
 keep <- c("sampleID", "gender", "age", biomarkers)
-export(bind_rows(fx_tr_dat$f[, keep], fx_tr_dat$m[, keep]), "validation/fixtures/fixture_train.csv")
-export(bind_rows(fx_te_dat$f[, keep], fx_te_dat$m[, keep]), "validation/fixtures/fixture_test.csv")
+export(bind_rows(fx_tr_dat$f[, keep], fx_tr_dat$m[, keep]), "tests/fixtures/fixture_train.csv")
+export(bind_rows(fx_te_dat$f[, keep], fx_te_dat$m[, keep]), "tests/fixtures/fixture_test.csv")
 
 for (lineage in c("master", "v2020")) {
   calc <- if (lineage == "master") kdm_calc else kdm_calc_2020
@@ -107,7 +107,7 @@ for (lineage in c("master", "v2020")) {
   fx_te <- list(f = calc(fx_te_dat$f, biomarkers, fit = fx_tr$f$fit, s_ba2 = fx_tr$f$fit$s_ba2),
                 m = calc(fx_te_dat$m, biomarkers, fit = fx_tr$m$fit, s_ba2 = fx_tr$m$fit$s_ba2))
   export(bind_rows(cbind(gender = 2, params_frame(fx_tr$f$fit)), cbind(gender = 1, params_frame(fx_tr$m$fit))),
-         sprintf("validation/fixtures/fixture_params%s.csv", tag))
+         sprintf("tests/fixtures/fixture_params%s.csv", tag))
   sc <- bind_rows(cbind(gender = 2, scalars_frame(fx_tr$f$fit, fx_tr_dat$f)),
                   cbind(gender = 1, scalars_frame(fx_tr$m$fit, fx_tr_dat$m)))
   if (lineage == "master") {
@@ -115,11 +115,11 @@ for (lineage in c("master", "v2020")) {
     fx_qk <- list(f = calc(fx_te_dat$f, biomarkers, fit = fx_tr$f$fit, s_ba2 = NULL),
                   m = calc(fx_te_dat$m, biomarkers, fit = fx_tr$m$fit, s_ba2 = NULL))
     sc$s_ba2_quirk <- c(fx_qk$f$fit$s_ba2, fx_qk$m$fit$s_ba2)
-    export(out_frame(fx_qk), "validation/fixtures/fixture_test_out_quirk.csv")
+    export(out_frame(fx_qk), "tests/fixtures/fixture_test_out_quirk.csv")
   }
-  export(sc, sprintf("validation/fixtures/fixture_scalars%s.csv", tag))
-  export(out_frame(fx_tr), sprintf("validation/fixtures/fixture_train_out%s.csv", tag))
-  export(out_frame(fx_te), sprintf("validation/fixtures/fixture_test_out%s.csv", tag))
+  export(sc, sprintf("tests/fixtures/fixture_scalars%s.csv", tag))
+  export(out_frame(fx_tr), sprintf("tests/fixtures/fixture_train_out%s.csv", tag))
+  export(out_frame(fx_te), sprintf("tests/fixtures/fixture_test_out%s.csv", tag))
 }
 
 nmiss <- rowSums(is.na(bind_rows(fx_te_dat)[, biomarkers]))

@@ -1,4 +1,4 @@
-"""Tests for kdm.py.
+"""Tests for kdba.
 
 Three layers:
 - Golden: bit-parity of mode="bioage" against CSVs produced by the vendored,
@@ -14,9 +14,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import kdm
+import kdba
 
-FIX = Path(__file__).parent / "validation" / "fixtures"
+FIX = Path(__file__).parent / "fixtures"
 BIOMARKERS = [
     "fev",
     "sbp",
@@ -59,7 +59,7 @@ def golden():
 @pytest.fixture(scope="module")
 def compat_fits(golden):
     return {
-        sex: kdm.fit(
+        sex: kdba.fit(
             golden["train"][golden["train"].gender == sex],
             BIOMARKERS,
             age="age",
@@ -72,7 +72,7 @@ def compat_fits(golden):
 @pytest.fixture(scope="module")
 def v2020_fits(golden):
     return {
-        sex: kdm.fit(
+        sex: kdba.fit(
             golden["train"][golden["train"].gender == sex],
             BIOMARKERS,
             age="age",
@@ -150,30 +150,30 @@ def _assert_kdm_matches(out, expected_frame, sample_ids):
 def test_compat_kdm_matches_r_on_training_data(golden, compat_fits):
     for sex, f in compat_fits.items():
         sub = golden["train"][golden["train"].gender == sex]
-        _assert_kdm_matches(kdm.predict(sub, f), golden["train_out"], sub.sampleID)
+        _assert_kdm_matches(kdba.predict(sub, f), golden["train_out"], sub.sampleID)
 
 
 def test_compat_projection_matches_r(golden, compat_fits):
     for sex, f in compat_fits.items():
         sub = golden["test"][golden["test"].gender == sex]
-        _assert_kdm_matches(kdm.predict(sub, f), golden["test_out"], sub.sampleID)
+        _assert_kdm_matches(kdba.predict(sub, f), golden["test_out"], sub.sampleID)
 
 
 def test_compat_recalibrated_projection_matches_r_quirk(golden, compat_fits):
     # BioAge: kdm_calc(fit=..., s_ba2=NULL) recomputes s_ba2 = s2(new data) - s_r(train).
     for sex, f in compat_fits.items():
         sub = golden["test"][golden["test"].gender == sex]
-        refit = kdm.recalibrate(f, sub)
+        refit = kdba.recalibrate(f, sub)
         sc = golden["scalars"][golden["scalars"].gender == sex].iloc[0]
         np.testing.assert_allclose(refit.s_ba2, sc.s_ba2_quirk, rtol=1e-8)
         _assert_kdm_matches(
-            kdm.predict(sub, refit), golden["test_out_quirk"], sub.sampleID
+            kdba.predict(sub, refit), golden["test_out_quirk"], sub.sampleID
         )
 
 
 def test_compat_masks_rows_with_more_than_two_missing():
     data = synth(500, seed=3)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age", mode="bioage")
+    f = kdba.fit(data, SYNTH_MARKERS, age="age", mode="bioage")
     probe = data.head(3).copy()
     probe.iloc[0, probe.columns.get_indexer(SYNTH_MARKERS[:3])] = (
         np.nan
@@ -181,7 +181,7 @@ def test_compat_masks_rows_with_more_than_two_missing():
     probe.iloc[1, probe.columns.get_indexer(SYNTH_MARKERS[:2])] = (
         np.nan
     )  # 2 missing -> kept
-    out = kdm.predict(probe, f)
+    out = kdba.predict(probe, f)
     assert np.isnan(out["kdm"].iloc[0]) and np.isfinite(out["kdm"].iloc[1:]).all()
     assert list(out["kdm_n_missing"]) == [3, 2, 0]
 
@@ -190,7 +190,7 @@ def test_compat_masks_rows_with_more_than_two_missing():
 def test_compat_rejects_weights(mode):
     data = synth(100).assign(w=1.0)
     with pytest.raises(ValueError, match="weights"):
-        kdm.fit(data, SYNTH_MARKERS, age="age", mode=mode, weights="w")
+        kdba.fit(data, SYNTH_MARKERS, age="age", mode=mode, weights="w")
 
 
 # ---------------------------------------------------------------------------
@@ -226,21 +226,23 @@ def test_2020_scalars_match_r(golden, v2020_fits):
 def test_2020_kdm_matches_r_on_training_data(golden, v2020_fits):
     for sex, f in v2020_fits.items():
         sub = golden["train"][golden["train"].gender == sex]
-        _assert_kdm_matches(kdm.predict(sub, f), golden["train_out_2020"], sub.sampleID)
+        _assert_kdm_matches(
+            kdba.predict(sub, f), golden["train_out_2020"], sub.sampleID
+        )
 
 
 def test_2020_projection_matches_r(golden, v2020_fits):
     for sex, f in v2020_fits.items():
         sub = golden["test"][golden["test"].gender == sex]
-        _assert_kdm_matches(kdm.predict(sub, f), golden["test_out_2020"], sub.sampleID)
+        _assert_kdm_matches(kdba.predict(sub, f), golden["test_out_2020"], sub.sampleID)
 
 
 def test_2020_any_missing_marker_gives_nan():
     data = synth(500, seed=18)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age", mode="bioage2020")
+    f = kdba.fit(data, SYNTH_MARKERS, age="age", mode="bioage2020")
     probe = data.head(2).copy()
     probe.loc[probe.index[0], "x0"] = np.nan
-    out = kdm.predict(probe, f)
+    out = kdba.predict(probe, f)
     assert np.isnan(out["kdm"].iloc[0]) and np.isfinite(out["kdm"].iloc[1])
 
 
@@ -256,27 +258,27 @@ def test_paper_recovers_generative_parameters():
         (5.0, 12.0, 0.8, 18.0, 0.3),
         6.0,
     )
-    f = kdm.fit(
+    f = kdba.fit(
         synth(200_000, s_ba=s_ba, seed=1, q=q, k=k, s=s), SYNTH_MARKERS, age="age"
     )
-    q, k, s = map(np.asarray, (q, k, s))
+    qa, ka, sa = np.asarray(q), np.asarray(k), np.asarray(s)
     # x_j = q_j + k_j*BA + e: regression on CA has slope k_j and residual sd sqrt(k_j^2 s_ba^2 + s_j^2)
-    s_fit2 = k**2 * s_ba**2 + s**2
-    np.testing.assert_allclose(f.k.to_numpy(), k, rtol=2e-2)
-    np.testing.assert_allclose(f.q.to_numpy(), q, rtol=2e-2, atol=0.5)
+    s_fit2 = ka**2 * s_ba**2 + sa**2
+    np.testing.assert_allclose(f.k.to_numpy(), ka, rtol=2e-2)
+    np.testing.assert_allclose(f.q.to_numpy(), qa, rtol=2e-2, atol=0.5)
     np.testing.assert_allclose(f.s.to_numpy(), np.sqrt(s_fit2), rtol=2e-2)
     # Analytic chain for CA ~ U(30, 75), var_CA = 45^2/12.  Note ŝ_BA^2 is NOT an
     # unbiased estimator of s_ba^2: s_r uses K&D's r_char approximation of the
     # estimator noise, which is exact only for homogeneous panels.  The correct
     # expectation is sigma_E^2 + s_ba^2 - s_r, which we reproduce here.
     var_ca = 45.0**2 / 12.0
-    r2 = k**2 * var_ca / (k**2 * var_ca + s_fit2)
+    r2 = ka**2 * var_ca / (ka**2 * var_ca + s_fit2)
     r = np.sqrt(r2)
     wgt = r / np.sqrt(1 - r2)
     r_char = np.sum(wgt * r) / np.sum(wgt)
-    s_r = (1 - r_char**2) / r_char**2 * 45.0**2 / (12 * len(k))
-    den = np.sum(k**2 / s_fit2)
-    sigma_e2 = np.sum(k**2 * s**2 / s_fit2**2) / den**2
+    s_r = (1 - r_char**2) / r_char**2 * 45.0**2 / (12 * len(ka))
+    den = np.sum(ka**2 / s_fit2)
+    sigma_e2 = np.sum(ka**2 * sa**2 / s_fit2**2) / den**2
     np.testing.assert_allclose(f.r_char, r_char, rtol=2e-2)
     assert f.s2 == pytest.approx(sigma_e2 + s_ba**2, rel=5e-2)
     assert f.s_ba2 == pytest.approx(sigma_e2 + s_ba**2 - s_r, rel=8e-2)
@@ -284,7 +286,7 @@ def test_paper_recovers_generative_parameters():
 
 def test_paper_corrected_estimator_beats_uncorrected():
     train, test = synth(50_000, seed=2), synth(50_000, seed=42)
-    out = kdm.predict(test, kdm.fit(train, SYNTH_MARKERS, age="age"))
+    out = kdba.predict(test, kdba.fit(train, SYNTH_MARKERS, age="age"))
 
     def mse(col):
         return np.mean((out[col] - test.ba_true) ** 2)
@@ -294,34 +296,34 @@ def test_paper_corrected_estimator_beats_uncorrected():
 
 def test_paper_equals_compat_on_complete_case():
     data = synth(1000, seed=4)
-    fp = kdm.fit(data, SYNTH_MARKERS, age="age", mode="klemera2006")
-    fc = kdm.fit(data, SYNTH_MARKERS, age="age", mode="bioage")
+    fp = kdba.fit(data, SYNTH_MARKERS, age="age", mode="klemera2006")
+    fc = kdba.fit(data, SYNTH_MARKERS, age="age", mode="bioage")
     # r_char, s_r, s2, s_ba2 and BA_E are df-invariant on complete data; final kdm differs O(1/n).
     np.testing.assert_allclose(
         [fp.r_char, fp.s_r, fp.s2, fp.s_ba2],
         [fc.r_char, fc.s_r, fc.s2, fc.s_ba2],
         rtol=1e-9,
     )
-    op, oc = kdm.predict(data, fp), kdm.predict(data, fc)
+    op, oc = kdba.predict(data, fp), kdba.predict(data, fc)
     np.testing.assert_allclose(op["kdm_uncorrected"], oc["kdm_uncorrected"], rtol=1e-9)
     np.testing.assert_allclose(op["kdm"], oc["kdm"], rtol=3e-3)
     # 2020 lineage on complete data: same params (ddof=2) and BA_E as paper mode;
     # only the s2 divisor differs (n-1 vs n).
-    f20 = kdm.fit(data, SYNTH_MARKERS, age="age", mode="bioage2020")
+    f20 = kdba.fit(data, SYNTH_MARKERS, age="age", mode="bioage2020")
     np.testing.assert_allclose(f20.s.to_numpy(), fp.s.to_numpy(), rtol=1e-12)
     np.testing.assert_allclose(f20.r_char, fp.r_char, rtol=1e-12)
     np.testing.assert_allclose(f20.s2, fp.s2 * f20.n / (f20.n - 1), rtol=1e-12)
     np.testing.assert_allclose(
-        kdm.predict(data, f20)["kdm_uncorrected"], op["kdm_uncorrected"], rtol=1e-12
+        kdba.predict(data, f20)["kdm_uncorrected"], op["kdm_uncorrected"], rtol=1e-12
     )
 
 
 def test_paper_requires_complete_panel_by_default():
     data = synth(1000, seed=5)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age")
+    f = kdba.fit(data, SYNTH_MARKERS, age="age")
     probe = data.head(2).copy()
     probe.loc[probe.index[0], "x1"] = np.nan
-    out = kdm.predict(probe, f)
+    out = kdba.predict(probe, f)
     assert np.isnan(out["kdm"].iloc[0]) and np.isfinite(out["kdm"].iloc[1])
     assert np.isfinite(out["kdm_uncorrected"].iloc[1])
 
@@ -330,8 +332,8 @@ def test_paper_calibration_ignores_incomplete_rows():
     data = synth(1000, seed=6)
     extra = data.tail(1).copy()
     extra[SYNTH_MARKERS] = np.nan  # age present, all markers missing
-    f0 = kdm.fit(data, SYNTH_MARKERS, age="age")
-    f1 = kdm.fit(pd.concat([data, extra], ignore_index=True), SYNTH_MARKERS, age="age")
+    f0 = kdba.fit(data, SYNTH_MARKERS, age="age")
+    f1 = kdba.fit(pd.concat([data, extra], ignore_index=True), SYNTH_MARKERS, age="age")
     # incomplete row enters no regression and is excluded from the s2 calibration
     assert f1.s2 == pytest.approx(f0.s2, rel=1e-12) and f1.n == f0.n
     np.testing.assert_allclose(f1.k.to_numpy(), f0.k.to_numpy(), rtol=1e-12)
@@ -339,10 +341,10 @@ def test_paper_calibration_ignores_incomplete_rows():
 
 def test_paper_allow_missing_drops_terms_from_both_sums():
     data = synth(2000, seed=7)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age", allow_missing=True)
+    f = kdba.fit(data, SYNTH_MARKERS, age="age", allow_missing=True)
     probe = data.head(1).copy()
     probe["x3"] = np.nan
-    out = kdm.predict(probe, f)
+    out = kdba.predict(probe, f)
     obs = [m for m in SYNTH_MARKERS if m != "x3"]
     num = (
         sum((probe[m].iloc[0] - f.q[m]) * f.k[m] / f.s[m] ** 2 for m in obs)
@@ -355,9 +357,9 @@ def test_paper_allow_missing_drops_terms_from_both_sums():
 def test_paper_weights_equal_row_duplication():
     data = synth(300, seed=8)
     w = np.tile([1.0, 2.0, 3.0], 100)
-    weighted = kdm.fit(data.assign(w=w), SYNTH_MARKERS, age="age", weights="w")
+    weighted = kdba.fit(data.assign(w=w), SYNTH_MARKERS, age="age", weights="w")
     dup = data.loc[data.index.repeat(w.astype(int))].reset_index(drop=True)
-    duplicated = kdm.fit(dup, SYNTH_MARKERS, age="age")
+    duplicated = kdba.fit(dup, SYNTH_MARKERS, age="age")
     for attr in ["r_char", "s_r", "s2", "s_ba2", "age_mean"]:
         np.testing.assert_allclose(
             getattr(weighted, attr), getattr(duplicated, attr), rtol=1e-9
@@ -367,8 +369,8 @@ def test_paper_weights_equal_row_duplication():
     )
     probe = synth(10, seed=9)
     np.testing.assert_allclose(
-        kdm.predict(probe, weighted)["kdm"],
-        kdm.predict(probe, duplicated)["kdm"],
+        kdba.predict(probe, weighted)["kdm"],
+        kdba.predict(probe, duplicated)["kdm"],
         rtol=1e-9,
     )
 
@@ -384,46 +386,46 @@ def test_grouped_fit_dispatches_predictions_by_group():
         synth(2000, seed=11, k=(0.8, -0.4, 0.1, 0.9, 0.05)).assign(sex=2),
     )
     data = pd.concat([a, b], ignore_index=True).sample(frac=1, random_state=0)
-    gfit = kdm.fit(data, SYNTH_MARKERS, age="age", groups="sex")
-    out = kdm.predict(data, gfit)
+    gfit = kdba.fit(data, SYNTH_MARKERS, age="age", groups="sex")
+    out = kdba.predict(data, gfit)
     assert out.index.equals(data.index)
     for sex in (1, 2):
         sub = data[data.sex == sex]
         np.testing.assert_allclose(
             out.loc[sub.index, "kdm"],
-            kdm.predict(sub, gfit.fits[sex])["kdm"],
+            kdba.predict(sub, gfit.fits[sex])["kdm"],
             rtol=1e-12,
         )
 
 
 def test_grouped_predict_rejects_unseen_group():
     data = synth(500, seed=12).assign(sex=1)
-    gfit = kdm.fit(data, SYNTH_MARKERS, age="age", groups="sex")
+    gfit = kdba.fit(data, SYNTH_MARKERS, age="age", groups="sex")
     with pytest.raises(ValueError, match="group"):
-        kdm.predict(data.assign(sex=3), gfit)
+        kdba.predict(data.assign(sex=3), gfit)
 
 
 def test_z_score_uses_reference_age_distribution():
     data = synth(3000, seed=13)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age")
-    out = kdm.predict(data, f)
+    f = kdba.fit(data, SYNTH_MARKERS, age="age")
+    out = kdba.predict(data, f)
     expected = (out["kdm"] - data.age.mean()) / data.age.std(ddof=1)
     np.testing.assert_allclose(out["kdm_z"], expected, rtol=1e-12)
 
 
 def test_nan_age_gives_nan_kdm_but_finite_uncorrected():
     data = synth(1000, seed=14)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age")
+    f = kdba.fit(data, SYNTH_MARKERS, age="age")
     probe = data.head(1).copy()
     probe["age"] = np.nan
-    out = kdm.predict(probe, f)
+    out = kdba.predict(probe, f)
     assert np.isnan(out["kdm"].iloc[0]) and np.isnan(out["kdm_z"].iloc[0])
     assert np.isfinite(out["kdm_uncorrected"].iloc[0])
 
 
 def test_predict_output_columns():
     data = synth(200, seed=15)
-    out = kdm.predict(data, kdm.fit(data, SYNTH_MARKERS, age="age"))
+    out = kdba.predict(data, kdba.fit(data, SYNTH_MARKERS, age="age"))
     assert list(out.columns) == [
         "kdm",
         "kdm_advance",
@@ -441,26 +443,26 @@ def test_predict_output_columns():
 
 def test_nonpositive_s_ba2_raises_in_paper_mode_and_warns_in_compat():
     data = synth(1000, seed=16)
-    f = kdm.fit(data, SYNTH_MARKERS, age="age")
+    f = kdba.fit(data, SYNTH_MARKERS, age="age")
     # rows lying exactly on the fitted lines: BA_E == age, so s2 = 0 and s_ba2 = -s_r < 0
     probe = data.head(50).copy()
     for m in SYNTH_MARKERS:
         probe[m] = f.q[m] + f.k[m] * probe.age
     with pytest.raises(ValueError, match="s_ba2"):
-        kdm.recalibrate(f, probe)
-    fc = kdm.fit(data, SYNTH_MARKERS, age="age", mode="bioage")
+        kdba.recalibrate(f, probe)
+    fc = kdba.fit(data, SYNTH_MARKERS, age="age", mode="bioage")
     with pytest.warns(UserWarning, match="s_ba2"):
-        rc = kdm.recalibrate(fc, probe)
+        rc = kdba.recalibrate(fc, probe)
     assert rc.s_ba2 < 0
 
 
 def test_degenerate_inputs_raise():
     data = synth(100, seed=17)
     with pytest.raises(ValueError, match="constant"):
-        kdm.fit(data.assign(x0=5.0), SYNTH_MARKERS, age="age")
+        kdba.fit(data.assign(x0=5.0), SYNTH_MARKERS, age="age")
     with pytest.raises(ValueError, match="duplicate"):
-        kdm.fit(data, ["x0", "x0", "x1"], age="age")
+        kdba.fit(data, ["x0", "x0", "x1"], age="age")
     with pytest.raises(ValueError, match="rows"):
-        kdm.fit(data.head(2), SYNTH_MARKERS, age="age")
+        kdba.fit(data.head(2), SYNTH_MARKERS, age="age")
     with pytest.raises(ValueError, match="column"):
-        kdm.fit(data, SYNTH_MARKERS + ["nope"], age="age")
+        kdba.fit(data, SYNTH_MARKERS + ["nope"], age="age")

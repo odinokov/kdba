@@ -33,3 +33,9 @@ testpaths = ["tests"]
 [tool.mypy]
 files = ["src", "tests"]
 strict = true
+
+[[tool.mypy.overrides]]
+# tests exercise the API as users do; keep their signatures light
+module = ["test_kdm", "test_nhanes_full"]
+disallow_untyped_defs = false
+disallow_untyped_calls = false

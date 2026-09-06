@@ -1,4 +1,4 @@
-"""End-to-end validation of kdm.py against BioAge on the full NHANES data.
+"""End-to-end validation of kdba against BioAge on the full NHANES data.
 
 Gate 1: mode="bioage" reproduces a live run of the vendored current-master
         kdm_calc.R (params, scalars, and every kdm/kdm_advance value).
@@ -15,8 +15,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import kdm
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "src")
+)  # fallback when kdba is not installed
+import kdba
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "validation" / "out"
@@ -51,7 +53,7 @@ def main():
     train = n3[n3.age.between(30, 75) & (n3.pregnant == 0)]
 
     print("Gate 1: mode='bioage' vs live R run of current-master kdm_calc.R")
-    gfit = kdm.fit(train, BIOMARKERS, age="age", mode="bioage", groups="gender")
+    gfit = kdba.fit(train, BIOMARKERS, age="age", mode="bioage", groups="gender")
     for sex, tag in ((2, "f"), (1, "m")):
         f = gfit.fits[sex]
         p = (
@@ -72,17 +74,17 @@ def main():
         (n4, "nhanes4_kdm_master.csv"),
     ):
         golden = pd.read_csv(OUT / golden_file).set_index("sampleID")
-        out = kdm.predict(data, gfit).set_index(data.sampleID)
+        out = kdba.predict(data, gfit).set_index(data.sampleID)
         for col, ref in (("kdm", "kdm"), ("kdm_advance", "kdm_advance")):
             report(f"{golden_file} {col}", out[col], golden.loc[out.index, ref])
 
     print("Gate 2: mode='bioage2020' vs shipped kdm0/kdm_advance0 columns")
-    gfit20 = kdm.fit(train, BIOMARKERS, age="age", mode="bioage2020", groups="gender")
+    gfit20 = kdba.fit(train, BIOMARKERS, age="age", mode="bioage2020", groups="gender")
     for data, label in (
         (train, "NHANES3 (training rows)"),
         ((n4), "NHANES4 (projection)"),
     ):
-        out = kdm.predict(data, gfit20)
+        out = kdba.predict(data, gfit20)
         report(f"{label} kdm vs kdm0", out["kdm"], data.kdm0)
         report(
             f"{label} kdm_advance vs kdm_advance0",
