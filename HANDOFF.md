@@ -54,12 +54,14 @@ implementation validated against K&D 2006 and the R BioAge package — **done**;
 
 ## 5. Next Steps
 
-All approved work is complete; remaining items are optional and unapproved:
+All approved work is complete. Tag `v0.1.0` exists (on the Phase 3 commit);
+the upstream issue draft is at `validation/upstream_issue_draft.md`
+(repro numbers verified verbatim; NOT yet filed).
 
 1. Cold-state sanity: `cd /home/denis/tools/KDBA && .venv/bin/python -m pytest -q`
    — expect `29 passed`. If not, record the error in §4 and stop.
-2. (Optional, ask user) Draft upstream issue to `dayoonkwon/BioAge` on the
-   `kdm0` drift (evidence in README §Provenance + CHANGELOG).
-3. (Optional, ask user) `git rm` the legacy notebook; and/or tag `v0.1.0`.
+2. (Optional, ask user) File the drafted issue on `dayoonkwon/BioAge`
+   (gh CLI absent; use the GitHub API token in `~/.config/gh/hosts.yml`).
+3. (Optional, ask user) `git rm` the legacy notebook.
 
 Bootstrap: Read ./HANDOFF.md, start at §5 Next Steps.
