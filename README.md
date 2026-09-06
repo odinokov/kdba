@@ -1,0 +1,104 @@
+# KDBA — Klemera–Doubal Biological Age
+
+Numerically validated Python implementation of the Klemera & Doubal (2006)
+biological age estimators, with bit-parity modes for both algorithms found in
+the R [BioAge](https://github.com/dayoonkwon/BioAge) package lineage.
+`numpy` + `pandas` only, Python ≥ 3.10.
+
+```python
+import kdm
+
+fit = kdm.fit(ref, biomarkers, age="age", groups="gender")   # mode="klemera2006"
+out = kdm.predict(new_data, fit)
+# columns: kdm, kdm_advance, kdm_uncorrected, kdm_z, kdm_n_missing
+```
+
+## Math
+
+Each biomarker is regressed on chronological age in the reference data:
+`x_j = q_j + k_j·CA + ε_j`, `sd(ε_j) = s_j`. For an individual:
+
+    BA_E  = Σ_j (x_j − q_j) k_j / s_j²  /  Σ_j (k_j / s_j)²                (uncorrected)
+    BA_EC = [Σ_j (x_j − q_j) k_j / s_j² + CA/s_BA²] / [Σ_j (k_j/s_j)² + 1/s_BA²]
+
+    s_BA² = s² − s_r,   s² = mean of centered (BA_E − CA)²,
+    s_r   = (1 − r_char²)/r_char² · (CA_max − CA_min)²/(12 m)
+    r_char = Σ_j r_j²/√(1−r_j²)  /  Σ_j r_j/√(1−r_j²),   r_j = √R²_j
+
+`s_r` estimates the sampling noise of BA_E via the r_char approximation; it is
+exact only for homogeneous panels, so `ŝ_BA²` is a biased estimator of the true
+var(BA − CA) under heterogeneous panels (verified analytically in the tests).
+`s_BA² ≤ 0` means the panel is too weakly age-correlated to calibrate:
+`klemera2006` raises, the parity modes warn (as R computes silently).
+
+## Modes
+
+| | `klemera2006` | `bioage` | `bioage2020` |
+|---|---|---|---|
+| target | K&D 2006 paper | current `kdm_calc.R` (master) | `kdm_calc.R` @ `08b13654` (2020) |
+| `s_j` | ddof 2 (unbiased) | ddof 1 (`sd(residuals)`, glm branch) | ddof 2 (`summary(lm)$sigma`) |
+| `r_char` | paper formula above | `Σ\|k/s\|·√R² / Σ\|k/s\|` (equal on complete cases) | same as `bioage` |
+| `s²` | centered, /n | centered, /n | `var(BA_E − CA)`, /(n−1) |
+| missing markers | NaN row; `allow_missing=True` drops terms from **both** sums | calibration prorates numerator ×m/m_obs; final BA_EC keeps the **full** denominator; NaN only when >2 missing | plain sums: any missing → NaN |
+| weights | frequency weights supported | — | — |
+
+`kdm.recalibrate(fit, data)` re-estimates `s²`/`s_BA²` on new data with the
+trained regressions (with `bioage` this reproduces R's
+`kdm_calc(fit=..., s_ba2=NULL)` projection quirk). `kdm_z` is our extra output:
+`(kdm − mean CA)/sd CA` of the fitting stratum's reference data.
+
+## Provenance finding
+
+The `kdm0`/`kdm_advance0` columns shipped in BioAge's NHANES data were **not**
+produced by the package's current algorithm: the master `kdm_calc.R` re-run on
+the shipped data diverges by up to ~43 years (and by ~3 y even complete-case).
+They reproduce exactly (max diff < 1e-12) under the 2020-era `kdm_calc.R`
+(commit `08b13654`, per-marker `lm`, in force when the `.rda` was built —
+`data-raw/nhanes_all.R` calls the *installed* `BioAge::kdm_calc`). Hence
+`mode="bioage2020"`, the algorithm behind the published columns.
+
+## Validation
+
+`validation/make_golden.R` runs both vendored, unmodified R lineages
+(`kdm_calc.R`, `kdm_calc_2020.R`) on the BioAge NHANES data, hard-fails unless
+the 2020 lineage reproduces shipped `kdm0` (< 1e-8), and exports goldens.
+`validation/validate.py` then gates the Python port on the full data:
+
+| gate | scope | result |
+|---|---|---|
+| `bioage` vs live R (master) | params, scalars, 10,636 + 48,462 kdm values | max diff < 1e-11, 0 NA mismatches |
+| `bioage2020` vs shipped `kdm0` | 9,583 (NHANES3) + 8,243 (NHANES4) values | max diff < 1e-12, 0 NA mismatches |
+
+`test_kdm.py` (27 tests, runs offline from committed fixtures): R-golden parity
+for both parity modes incl. the projection quirk, analytic ground-truth
+recovery on the K&D generative model, weights ≡ row-duplication invariance,
+mode-equivalence identities on complete cases, missingness policies, grouping,
+and failure modes.
+
+Reproduce: install R pkgs `dplyr`, `survey`; put `NHANES3.rda`/`NHANES4.rda`
+(from the BioAge repo) in `data/`; then
+
+    Rscript validation/make_golden.R && python3 validation/validate.py && python3 -m pytest -q
+
+## Files
+
+    kdm.py                      the API (fit / predict / recalibrate)
+    test_kdm.py                 pytest suite (offline, committed fixtures)
+    validation/kdm_calc.R       vendored upstream master (unmodified)
+    validation/kdm_calc_2020.R  vendored upstream @ 08b13654 (unmodified)
+    validation/make_golden.R    golden generator + kdm0 gate
+    validation/validate.py      full-NHANES end-to-end gates
+    Klemera_Doubal_Method_Biological_Age.ipynb   legacy notebook (superseded; kept as-is)
+
+The legacy notebook's known issues — `ddof=2` residual SD where the R glm
+branch uses `ddof=1`, calibration/projection disagreeing on missing-marker
+handling (faithful to upstream master, but undocumented), a no-op
+`query()` in cell 3, and double-counted markers (`creat`+`lncreat`) in its
+demo panel — are resolved or documented here; the notebook itself is unchanged.
+
+## References
+
+- Klemera P, Doubal S. *A new approach to the concept and computation of biological age.* Mech Ageing Dev 2006;127:240–248. doi:10.1016/j.mad.2005.10.004
+- Levine ME. *Modeling the rate of senescence…* J Gerontol A 2013;68:667–674. doi:10.1093/gerona/gls233
+- Kwon D, Belsky DW. *A toolkit for quantification of biological age from blood chemistry…* GeroScience 2021;43:2795–2808. doi:10.1007/s11357-021-00480-5
+- Sluiskes MH et al. *Clarifying the biological and statistical assumptions of cross-sectional biological age predictors.* BMC Med Res Methodol 2024;24:58. doi:10.1186/s12874-024-02181-x
