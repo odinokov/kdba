@@ -9,3 +9,6 @@ legacy/
 .gitignore
 CHANGELOG.md
 HANDOFF.md
+
+# slop-detector: governance config (contains codebase complexity surface — keep private)
+.slopconfig.yaml
