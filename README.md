@@ -88,13 +88,6 @@ Reproduce: install R pkgs `dplyr`, `survey`; put `NHANES3.rda`/`NHANES4.rda`
     validation/kdm_calc_2020.R  vendored upstream @ 08b13654 (unmodified)
     validation/make_golden.R    golden generator + kdm0 gate
     validation/validate.py      full-NHANES end-to-end gates
-    Klemera_Doubal_Method_Biological_Age.ipynb   legacy notebook (superseded; kept as-is)
-
-The legacy notebook's known issues — `ddof=2` residual SD where the R glm
-branch uses `ddof=1`, calibration/projection disagreeing on missing-marker
-handling (faithful to upstream master, but undocumented), a no-op
-`query()` in cell 3, and double-counted markers (`creat`+`lncreat`) in its
-demo panel — are resolved or documented here; the notebook itself is unchanged.
 
 ## References
 
