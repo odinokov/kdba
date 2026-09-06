@@ -12,21 +12,11 @@ import pandas as pd
 import pytest
 
 import kdba
+from conftest import BIOMARKERS
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 OUT = ROOT / "validation" / "out"
-BIOMARKERS = [
-    "fev",
-    "sbp",
-    "totchol",
-    "hba1c",
-    "albumin",
-    "creat",
-    "lncrp",
-    "alp",
-    "bun",
-]
 TOL = 1e-8
 
 pytestmark = pytest.mark.skipif(

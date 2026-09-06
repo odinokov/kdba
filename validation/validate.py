@@ -61,8 +61,13 @@ def main():
             .set_index("bm")
             .loc[BIOMARKERS]
         )
-        for mine, ref in ((f.q, p.q), (f.k, p.k), (f.s, p.s), (f.r2, p.r)):
-            report(f"params gender={sex}", mine.to_numpy(), ref.to_numpy())
+        for name, mine, ref in (
+            ("q", f.q, p.q),
+            ("k", f.k, p.k),
+            ("s", f.s, p.s),
+            ("r2", f.r2, p.r),
+        ):
+            report(f"params gender={sex} {name}", mine.to_numpy(), ref.to_numpy())
         sc = pd.read_csv(OUT / f"nhanes_scalars_{tag}.csv").iloc[0]
         report(
             f"scalars gender={sex}",
@@ -75,14 +80,14 @@ def main():
     ):
         golden = pd.read_csv(OUT / golden_file).set_index("sampleID")
         out = kdba.predict(data, gfit).set_index(data.sampleID)
-        for col, ref in (("kdm", "kdm"), ("kdm_advance", "kdm_advance")):
-            report(f"{golden_file} {col}", out[col], golden.loc[out.index, ref])
+        for col in ("kdm", "kdm_advance"):
+            report(f"{golden_file} {col}", out[col], golden.loc[out.index, col])
 
     print("Gate 2: mode='bioage2020' vs shipped kdm0/kdm_advance0 columns")
     gfit20 = kdba.fit(train, BIOMARKERS, age="age", mode="bioage2020", groups="gender")
     for data, label in (
         (train, "NHANES3 (training rows)"),
-        ((n4), "NHANES4 (projection)"),
+        (n4, "NHANES4 (projection)"),
     ):
         out = kdba.predict(data, gfit20)
         report(f"{label} kdm vs kdm0", out["kdm"], data.kdm0)

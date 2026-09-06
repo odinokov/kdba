@@ -15,19 +15,9 @@ import pandas as pd
 import pytest
 
 import kdba
+from conftest import BIOMARKERS
 
 FIX = Path(__file__).parent / "fixtures"
-BIOMARKERS = [
-    "fev",
-    "sbp",
-    "totchol",
-    "hba1c",
-    "albumin",
-    "creat",
-    "lncrp",
-    "alp",
-    "bun",
-]
 
 
 # ---------------------------------------------------------------------------
@@ -56,30 +46,28 @@ def golden():
     return g
 
 
+def _fits_by_sex(golden, mode):
+    return {
+        sex: kdba.fit(
+            golden["train"][golden["train"].gender == sex],
+            BIOMARKERS,
+            age="age",
+            mode=mode,
+        )
+        for sex in (1, 2)
+    }
+
+
 @pytest.fixture(scope="module")
 def compat_fits(golden):
-    return {
-        sex: kdba.fit(
-            golden["train"][golden["train"].gender == sex],
-            BIOMARKERS,
-            age="age",
-            mode="bioage",
-        )
-        for sex in (1, 2)
-    }
+    return _fits_by_sex(golden, "bioage")
 
 
-@pytest.fixture(scope="module")
-def v2020_fits(golden):
-    return {
-        sex: kdba.fit(
-            golden["train"][golden["train"].gender == sex],
-            BIOMARKERS,
-            age="age",
-            mode="bioage2020",
-        )
-        for sex in (1, 2)
-    }
+@pytest.fixture(scope="module", params=["bioage", "bioage2020"])
+def lineage(request, golden):
+    """(fixture-file suffix, per-sex fits) for each R-parity lineage."""
+    suffix = "" if request.param == "bioage" else "_2020"
+    return suffix, _fits_by_sex(golden, request.param)
 
 
 def synth(
@@ -105,26 +93,26 @@ SYNTH_MARKERS = [f"x{j}" for j in range(5)]
 
 
 # ---------------------------------------------------------------------------
-# Golden parity with BioAge kdm_calc.R (mode="bioage")
+# Golden parity with the two vendored kdm_calc.R lineages
+# (mode="bioage": current master; mode="bioage2020": the algorithm behind the
+# shipped NHANES kdm0/kdm_advance0 columns)
 # ---------------------------------------------------------------------------
 
 
-def test_compat_params_match_r(golden, compat_fits):
-    for sex, f in compat_fits.items():
-        p = (
-            golden["params"][golden["params"].gender == sex]
-            .set_index("bm")
-            .loc[list(BIOMARKERS)]
-        )
-        np.testing.assert_allclose(f.q.to_numpy(), p.q.to_numpy(), rtol=1e-8)
-        np.testing.assert_allclose(f.k.to_numpy(), p.k.to_numpy(), rtol=1e-8)
-        np.testing.assert_allclose(f.s.to_numpy(), p.s.to_numpy(), rtol=1e-8)
-        np.testing.assert_allclose(f.r2.to_numpy(), p.r.to_numpy(), rtol=1e-8)
+def test_params_match_r(golden, lineage):
+    suffix, fits = lineage
+    params = golden[f"params{suffix}"]
+    for sex, f in fits.items():
+        p = params[params.gender == sex].set_index("bm").loc[BIOMARKERS]
+        for mine, ref in ((f.q, p.q), (f.k, p.k), (f.s, p.s), (f.r2, p.r)):
+            np.testing.assert_allclose(mine.to_numpy(), ref.to_numpy(), rtol=1e-8)
 
 
-def test_compat_scalars_match_r(golden, compat_fits):
-    for sex, f in compat_fits.items():
-        sc = golden["scalars"][golden["scalars"].gender == sex].iloc[0]
+def test_scalars_match_r(golden, lineage):
+    suffix, fits = lineage
+    scalars = golden[f"scalars{suffix}"]
+    for sex, f in fits.items():
+        sc = scalars[scalars.gender == sex].iloc[0]
         np.testing.assert_allclose(
             [f.r_char, f.s_r, f.s2, f.s_ba2, f.age_range[0], f.age_range[1]],
             [sc.rchar, sc.s_r, sc.s2, sc.s_ba2, sc.age_min, sc.age_max],
@@ -147,16 +135,22 @@ def _assert_kdm_matches(out, expected_frame, sample_ids):
     )
 
 
-def test_compat_kdm_matches_r_on_training_data(golden, compat_fits):
-    for sex, f in compat_fits.items():
+def test_kdm_matches_r_on_training_data(golden, lineage):
+    suffix, fits = lineage
+    for sex, f in fits.items():
         sub = golden["train"][golden["train"].gender == sex]
-        _assert_kdm_matches(kdba.predict(sub, f), golden["train_out"], sub.sampleID)
+        _assert_kdm_matches(
+            kdba.predict(sub, f), golden[f"train_out{suffix}"], sub.sampleID
+        )
 
 
-def test_compat_projection_matches_r(golden, compat_fits):
-    for sex, f in compat_fits.items():
+def test_projection_matches_r(golden, lineage):
+    suffix, fits = lineage
+    for sex, f in fits.items():
         sub = golden["test"][golden["test"].gender == sex]
-        _assert_kdm_matches(kdba.predict(sub, f), golden["test_out"], sub.sampleID)
+        _assert_kdm_matches(
+            kdba.predict(sub, f), golden[f"test_out{suffix}"], sub.sampleID
+        )
 
 
 def test_compat_recalibrated_projection_matches_r_quirk(golden, compat_fits):
@@ -191,50 +185,6 @@ def test_compat_rejects_weights(mode):
     data = synth(100).assign(w=1.0)
     with pytest.raises(ValueError, match="weights"):
         kdba.fit(data, SYNTH_MARKERS, age="age", mode=mode, weights="w")
-
-
-# ---------------------------------------------------------------------------
-# Golden parity with the 2020-era kdm_calc.R (mode="bioage2020"), the
-# algorithm that generated the shipped NHANES kdm0/kdm_advance0 columns
-# ---------------------------------------------------------------------------
-
-
-def test_2020_params_match_r(golden, v2020_fits):
-    for sex, f in v2020_fits.items():
-        p = (
-            golden["params_2020"][golden["params_2020"].gender == sex]
-            .set_index("bm")
-            .loc[list(BIOMARKERS)]
-        )
-        np.testing.assert_allclose(f.q.to_numpy(), p.q.to_numpy(), rtol=1e-8)
-        np.testing.assert_allclose(f.k.to_numpy(), p.k.to_numpy(), rtol=1e-8)
-        np.testing.assert_allclose(f.s.to_numpy(), p.s.to_numpy(), rtol=1e-8)
-        np.testing.assert_allclose(f.r2.to_numpy(), p.r.to_numpy(), rtol=1e-8)
-
-
-def test_2020_scalars_match_r(golden, v2020_fits):
-    for sex, f in v2020_fits.items():
-        sc = golden["scalars_2020"][golden["scalars_2020"].gender == sex].iloc[0]
-        np.testing.assert_allclose(
-            [f.r_char, f.s_r, f.s2, f.s_ba2],
-            [sc.rchar, sc.s_r, sc.s2, sc.s_ba2],
-            rtol=1e-8,
-        )
-        assert f.n == sc.nobs
-
-
-def test_2020_kdm_matches_r_on_training_data(golden, v2020_fits):
-    for sex, f in v2020_fits.items():
-        sub = golden["train"][golden["train"].gender == sex]
-        _assert_kdm_matches(
-            kdba.predict(sub, f), golden["train_out_2020"], sub.sampleID
-        )
-
-
-def test_2020_projection_matches_r(golden, v2020_fits):
-    for sex, f in v2020_fits.items():
-        sub = golden["test"][golden["test"].gender == sex]
-        _assert_kdm_matches(kdba.predict(sub, f), golden["test_out_2020"], sub.sampleID)
 
 
 def test_2020_any_missing_marker_gives_nan():

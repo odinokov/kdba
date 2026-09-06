@@ -205,15 +205,13 @@ def fit(
             raise KDMError(
                 f"allow_missing is only supported in mode='klemera2006', not {mode!r}"
             )
-    needed = (
+    _require_columns(
+        data,
         biomarkers
         + [age]
         + ([groups] if groups else [])
-        + ([weights] if isinstance(weights, str) else [])
+        + ([weights] if isinstance(weights, str) else []),
     )
-    missing = [c for c in needed if c not in data.columns]
-    if missing:
-        raise KDMError(f"column(s) not in data: {missing}")
 
     if weights is None:
         w = pd.Series(1.0, index=data.index)
@@ -268,8 +266,7 @@ def predict(data: pd.DataFrame, fit: KDMFit | GroupedKDMFit) -> pd.DataFrame:
         KDMError: On missing columns, or a group value absent from the fit.
     """
     if isinstance(fit, GroupedKDMFit):
-        if fit.group_col not in data.columns:
-            raise KDMError(f"column(s) not in data: ['{fit.group_col}']")
+        _require_columns(data, [fit.group_col])
         unseen = set(data[fit.group_col].dropna().unique()) - set(fit.fits)
         if unseen:
             raise KDMError(
@@ -309,13 +306,7 @@ def recalibrate(
                 for key, f in fit.fits.items()
             },
         )
-    a = data[fit.age_col].to_numpy(float)
-    C, obs_den = _contributions(data, fit)
-    ba_e = _calibration_ba_e(fit.mode, fit.allow_missing, C, obs_den, _full_den(fit))
-    w = np.ones(len(a))
-    s2, n = _s2(fit.mode, ba_e - a, w)
-    s_ba2 = _check_s_ba2(fit.mode, s2 - fit.s_r)
-    return dataclasses.replace(fit, s2=s2, s_ba2=s_ba2, n=n)
+    return _calibrate(fit, data, np.ones(len(data)))
 
 
 # ---------------------------------------------------------------------------
@@ -323,8 +314,24 @@ def recalibrate(
 # ---------------------------------------------------------------------------
 
 
+def _require_columns(data: pd.DataFrame, cols: Sequence[str]) -> None:
+    missing = [c for c in cols if c not in data.columns]
+    if missing:
+        raise KDMError(f"column(s) not in data: {missing}")
+
+
 def _wmean(x: FloatArray, w: FloatArray) -> float:
     return float(np.sum(w * x) / np.sum(w))
+
+
+def _calibrate(fit: KDMFit, data: pd.DataFrame, w: FloatArray) -> KDMFit:
+    """Recompute s2/s_ba2/n on ``data`` with ``fit``'s regressions (frequency weights ``w``)."""
+    a = data[fit.age_col].to_numpy(float)
+    C, obs_den = _contributions(data, fit)
+    ba_e = _ba_e(fit.mode, fit.allow_missing, C, obs_den, _full_den(fit))
+    s2, n = _s2(fit.mode, ba_e - a, w)
+    s_ba2 = _check_s_ba2(fit.mode, s2 - fit.s_r)
+    return dataclasses.replace(fit, s2=s2, s_ba2=s_ba2, n=n)
 
 
 def _fit_single(
@@ -337,6 +344,7 @@ def _fit_single(
 ) -> KDMFit:
     a = data[age].to_numpy(float)
     wv = w.to_numpy(float)
+    fin = np.isfinite(a)
     s_ddof = 1 if mode == "bioage" else 2
 
     n_bm = len(biomarkers)
@@ -346,7 +354,7 @@ def _fit_single(
     r2 = np.empty(n_bm)
     for j, m in enumerate(biomarkers):
         x = data[m].to_numpy(float)
-        use = np.isfinite(a) & np.isfinite(x)
+        use = fin & np.isfinite(x)
         if use.sum() < 3:
             raise KDMError(
                 f"{m!r}: needs at least 3 rows with marker and age, got {use.sum()}"
@@ -376,7 +384,6 @@ def _fit_single(
         wgt = np.abs(k / s)
     r_char = float(np.sum(wgt * r) / np.sum(wgt))
 
-    fin = np.isfinite(a)
     a_fin = a[fin]
     wv_fin = wv[fin]
     age_range = (float(a_fin.min()), float(a_fin.max()))
@@ -388,6 +395,7 @@ def _fit_single(
         np.sqrt(np.sum(wv_fin * (a_fin - mu_age) ** 2) / (np.sum(wv_fin) - 1))
     )
 
+    # uncalibrated by construction; _calibrate fills s2/s_ba2/n
     fit0 = KDMFit(
         mode=mode,
         biomarkers=tuple(biomarkers),
@@ -406,26 +414,16 @@ def _fit_single(
         age_mean=mu_age,
         age_sd=age_sd,
     )
-
-    C, obs_den = _contributions(data, fit0)
-    ba_e = _calibration_ba_e(mode, allow_missing, C, obs_den, _full_den(fit0))
-    s2, n = _s2(mode, ba_e - a, wv)
-    s_ba2 = _check_s_ba2(mode, s2 - fit0.s_r)
-    return dataclasses.replace(fit0, s2=s2, s_ba2=s_ba2, n=n)
+    return _calibrate(fit0, data, wv)
 
 
 def _contributions(data: pd.DataFrame, fit: KDMFit) -> tuple[FloatArray, FloatArray]:
     """Per-row, per-marker terms (x-q)*k/s^2 and observed-marker denominators (k/s)^2."""
-    missing = [c for c in fit.biomarkers if c not in data.columns] + (
-        [fit.age_col] if fit.age_col not in data.columns else []
-    )
-    if missing:
-        raise KDMError(f"column(s) not in data: {missing}")
+    _require_columns(data, [*fit.biomarkers, fit.age_col])
     X = data[list(fit.biomarkers)].to_numpy(float)
     q, k, s = (v.to_numpy() for v in (fit.q, fit.k, fit.s))
     C = (X - q) * (k / s**2)
-    with np.errstate(invalid="ignore"):
-        obs_den = np.where(np.isnan(C), 0.0, (k / s) ** 2).sum(axis=1)
+    obs_den = np.where(np.isnan(C), 0.0, (k / s) ** 2).sum(axis=1)
     return C, obs_den
 
 
@@ -433,10 +431,14 @@ def _full_den(fit: KDMFit) -> float:
     return float(np.sum((fit.k.to_numpy() / fit.s.to_numpy()) ** 2))
 
 
-def _calibration_ba_e(
+def _ba_e(
     mode: str, allow_missing: bool, C: FloatArray, obs_den: FloatArray, full_den: float
 ) -> FloatArray:
-    """BA_E used for the s^2 calibration (mode conventions differ, see module docstring)."""
+    """BA_E under the mode's missing-marker policy (see module docstring).
+
+    Single source for both the s^2 calibration and the kdm_uncorrected output,
+    mirroring R's one ``BA_e`` feeding both.
+    """
     with np.errstate(invalid="ignore", divide="ignore"):
         if mode == "bioage":  # prorated: raw/full_den * m/m_obs
             m = C.shape[1]
@@ -485,20 +487,14 @@ def _predict_single(data: pd.DataFrame, fit: KDMFit) -> pd.DataFrame:
 
     with np.errstate(invalid="ignore", divide="ignore"):
         if fit.mode == "bioage":
-            num = np.nansum(C, axis=1)
-            kdm = (num + a * w0) / (full_den + w0)
+            kdm = (np.nansum(C, axis=1) + a * w0) / (full_den + w0)
             kdm[n_miss > 2] = np.nan
-            m = len(fit.biomarkers)
-            uncorrected = (num / full_den) / (m - n_miss) * m
         elif fit.mode == "klemera2006" and fit.allow_missing:
-            num = np.nansum(C, axis=1)
-            kdm = (num + a * w0) / (obs_den + w0)
+            kdm = (np.nansum(C, axis=1) + a * w0) / (obs_den + w0)
             kdm[obs_den == 0] = np.nan
-            uncorrected = np.where(obs_den > 0, num / obs_den, np.nan)
         else:  # klemera2006 strict and bioage2020: plain sums, any missing -> NaN
-            num = C.sum(axis=1)
-            kdm = (num + a * w0) / (full_den + w0)
-            uncorrected = num / full_den
+            kdm = (C.sum(axis=1) + a * w0) / (full_den + w0)
+    uncorrected = _ba_e(fit.mode, fit.allow_missing, C, obs_den, full_den)
 
     return pd.DataFrame(
         {

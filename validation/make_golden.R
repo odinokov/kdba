@@ -46,23 +46,23 @@ params_frame <- function(fit) {
   else data.frame(bm = rownames(a), q = a$B_intercept, k = a$B_age, s = a$RMSE, r = a$r_squared)
 }
 scalars_frame <- function(fit, dat) {
-  a <- fit$lm_age
-  ks <- abs(if ("k" %in% names(a)) a$k / a$s else a$B_age / a$RMSE)
-  r <- if ("r" %in% names(a)) a$r else a$r_squared
+  p <- params_frame(fit)
+  ks <- abs(p$k / p$s)
   data.frame(
-    rchar = sum(ks * sqrt(r)) / sum(ks), s_r = fit$s_r, s2 = fit$s2, s_ba2 = fit$s_ba2,
+    rchar = sum(ks * sqrt(p$r)) / sum(ks), s_r = fit$s_r, s2 = fit$s2, s_ba2 = fit$s_ba2,
     nobs = fit$nobs, age_min = min(dat$age, na.rm = TRUE), age_max = max(dat$age, na.rm = TRUE)
   )
 }
 out_frame <- function(res) bind_rows(lapply(res, function(x) x$data))[, c("sampleID", "kdm", "kdm_advance")]
 
+tr_dat <- lapply(list(f = 2, m = 1), function(g)
+  NHANES3 %>% filter(gender == g & age >= 30 & age <= 75 & pregnant == 0))
+te_dat <- lapply(list(f = 2, m = 1), function(g) NHANES4 %>% filter(gender == g))
+
 run_recipe <- function(calc) {
-  tr_dat <- list(f = NHANES3 %>% filter(gender == 2 & age >= 30 & age <= 75 & pregnant == 0),
-                 m = NHANES3 %>% filter(gender == 1 & age >= 30 & age <= 75 & pregnant == 0))
   tr <- lapply(tr_dat, calc, biomarkers = biomarkers, fit = NULL, s_ba2 = NULL)
-  te <- list(f = calc(NHANES4 %>% filter(gender == 2), biomarkers, fit = tr$f$fit, s_ba2 = tr$f$fit$s_ba2),
-             m = calc(NHANES4 %>% filter(gender == 1), biomarkers, fit = tr$m$fit, s_ba2 = tr$m$fit$s_ba2))
-  list(tr_dat = tr_dat, tr = tr, te = te)
+  te <- Map(function(d, t) calc(d, biomarkers, fit = t$fit, s_ba2 = t$fit$s_ba2), te_dat, tr)
+  list(tr = tr, te = te)
 }
 
 # --- Gate: 2020 lineage reproduces the shipped kdm0 columns ------------------
@@ -81,7 +81,7 @@ gate(out_frame(r2020$te), NHANES4, "kdm0 gate NHANES4 (2020 lineage)")
 rmast <- run_recipe(kdm_calc)
 for (g in c("f", "m")) {
   export(params_frame(rmast$tr[[g]]$fit), sprintf("validation/out/nhanes_params_%s.csv", g))
-  export(scalars_frame(rmast$tr[[g]]$fit, rmast$tr_dat[[g]]), sprintf("validation/out/nhanes_scalars_%s.csv", g))
+  export(scalars_frame(rmast$tr[[g]]$fit, tr_dat[[g]]), sprintf("validation/out/nhanes_scalars_%s.csv", g))
 }
 export(out_frame(rmast$tr), "validation/out/nhanes3_kdm_master.csv")
 export(out_frame(rmast$te), "validation/out/nhanes4_kdm_master.csv")
@@ -100,20 +100,17 @@ keep <- c("sampleID", "gender", "age", biomarkers)
 export(bind_rows(fx_tr_dat$f[, keep], fx_tr_dat$m[, keep]), "tests/fixtures/fixture_train.csv")
 export(bind_rows(fx_te_dat$f[, keep], fx_te_dat$m[, keep]), "tests/fixtures/fixture_test.csv")
 
-for (lineage in c("master", "v2020")) {
-  calc <- if (lineage == "master") kdm_calc else kdm_calc_2020
-  tag <- if (lineage == "master") "" else "_2020"
+for (tag in c("", "_2020")) {
+  calc <- if (tag == "") kdm_calc else kdm_calc_2020
   fx_tr <- lapply(fx_tr_dat, calc, biomarkers = biomarkers, fit = NULL, s_ba2 = NULL)
-  fx_te <- list(f = calc(fx_te_dat$f, biomarkers, fit = fx_tr$f$fit, s_ba2 = fx_tr$f$fit$s_ba2),
-                m = calc(fx_te_dat$m, biomarkers, fit = fx_tr$m$fit, s_ba2 = fx_tr$m$fit$s_ba2))
+  fx_te <- Map(function(d, t) calc(d, biomarkers, fit = t$fit, s_ba2 = t$fit$s_ba2), fx_te_dat, fx_tr)
   export(bind_rows(cbind(gender = 2, params_frame(fx_tr$f$fit)), cbind(gender = 1, params_frame(fx_tr$m$fit))),
          sprintf("tests/fixtures/fixture_params%s.csv", tag))
   sc <- bind_rows(cbind(gender = 2, scalars_frame(fx_tr$f$fit, fx_tr_dat$f)),
                   cbind(gender = 1, scalars_frame(fx_tr$m$fit, fx_tr_dat$m)))
-  if (lineage == "master") {
+  if (tag == "") {
     # BioAge quirk: fit reused with s_ba2=NULL -> s_ba2 = s2(new data) - s_r(train)
-    fx_qk <- list(f = calc(fx_te_dat$f, biomarkers, fit = fx_tr$f$fit, s_ba2 = NULL),
-                  m = calc(fx_te_dat$m, biomarkers, fit = fx_tr$m$fit, s_ba2 = NULL))
+    fx_qk <- Map(function(d, t) calc(d, biomarkers, fit = t$fit, s_ba2 = NULL), fx_te_dat, fx_tr)
     sc$s_ba2_quirk <- c(fx_qk$f$fit$s_ba2, fx_qk$m$fit$s_ba2)
     export(out_frame(fx_qk), "tests/fixtures/fixture_test_out_quirk.csv")
   }
