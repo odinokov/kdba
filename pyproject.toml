@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kdba"
+version = "0.1.0"
+description = "Klemera-Doubal biological age estimation, validated against the K&D 2006 paper and the R BioAge package"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Denis Odinokov" }]
+dependencies = [
+    # pinned range around the versions the original was validated with
+    # (numpy 2.2.6, pandas 2.2.3); upgrades are gated Phase 4 work
+    "numpy>=2.2,<3",
+    "pandas>=2.2,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9,<10",
+    "ruff==0.6.1",
+    "mypy>=2.1,<3",
+    "pandas-stubs>=2.2.3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kdba"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src", "tests"]
+strict = true
