@@ -104,10 +104,15 @@ Reproduce: install R pkgs `dplyr`, `survey`; put `NHANES3.rda`/`NHANES4.rda`
 
     src/kdba/                   the package (core.py, errors.py, py.typed)
     tests/                      pytest suite + committed NHANES-derived fixtures
-    validation/kdm_calc.R       vendored upstream master (unmodified)
-    validation/kdm_calc_2020.R  vendored upstream @ 08b13654 (unmodified)
+    validation/kdm_calc.R       vendored upstream master (unmodified; BioAge, GPL-3)
+    validation/kdm_calc_2020.R  vendored upstream @ 08b13654 (unmodified; BioAge, GPL-3)
     validation/make_golden.R    golden generator + kdm0 gate
     validation/validate.py      full-NHANES end-to-end gates (standalone)
+
+The two vendored R files are unmodified source from
+[dayoonkwon/BioAge](https://github.com/dayoonkwon/BioAge) (GPL-3) and are
+included solely as the validation reference; the Python package itself is an
+independent implementation of the published method.
 
 ## References
 
