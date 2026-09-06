@@ -1,17 +1,27 @@
-# KDBA — Klemera–Doubal Biological Age
+# kdba — Klemera–Doubal Biological Age
 
 Numerically validated Python implementation of the Klemera & Doubal (2006)
 biological age estimators, with bit-parity modes for both algorithms found in
 the R [BioAge](https://github.com/dayoonkwon/BioAge) package lineage.
-`numpy` + `pandas` only, Python ≥ 3.10.
+Runtime deps: `numpy` + `pandas`; Python ≥ 3.10; fully typed (`py.typed`,
+mypy `--strict`).
+
+```bash
+uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+```
 
 ```python
-import kdm
+import kdba
 
-fit = kdm.fit(ref, biomarkers, age="age", groups="gender")   # mode="klemera2006"
-out = kdm.predict(new_data, fit)
+fit = kdba.fit(ref, biomarkers, age="age", groups="gender")   # mode="klemera2006"
+out = kdba.predict(new_data, fit)
 # columns: kdm, kdm_advance, kdm_uncorrected, kdm_z, kdm_n_missing
 ```
+
+API: `kdba.fit(data, biomarkers, age, mode, weights, groups, allow_missing)` →
+`KDMFit` (or `GroupedKDMFit` with `groups=`); `kdba.predict(data, fit)`;
+`kdba.recalibrate(fit, data)` re-estimates `s²`/`s_BA²` on a new population.
+Errors: `kdba.KDMError(ValueError)`, `kdba.CalibrationError`.
 
 ## Math
 
@@ -29,7 +39,8 @@ Each biomarker is regressed on chronological age in the reference data:
 exact only for homogeneous panels, so `ŝ_BA²` is a biased estimator of the true
 var(BA − CA) under heterogeneous panels (verified analytically in the tests).
 `s_BA² ≤ 0` means the panel is too weakly age-correlated to calibrate:
-`klemera2006` raises, the parity modes warn (as R computes silently).
+`klemera2006` raises `CalibrationError`, the parity modes warn (as R computes
+silently).
 
 ## Modes
 
@@ -42,9 +53,8 @@ var(BA − CA) under heterogeneous panels (verified analytically in the tests).
 | missing markers | NaN row; `allow_missing=True` drops terms from **both** sums | calibration prorates numerator ×m/m_obs; final BA_EC keeps the **full** denominator; NaN only when >2 missing | plain sums: any missing → NaN |
 | weights | frequency weights supported | — | — |
 
-`kdm.recalibrate(fit, data)` re-estimates `s²`/`s_BA²` on new data with the
-trained regressions (with `bioage` this reproduces R's
-`kdm_calc(fit=..., s_ba2=NULL)` projection quirk). `kdm_z` is our extra output:
+`kdba.recalibrate(fit, data)` with `mode="bioage"` reproduces R's
+`kdm_calc(fit=..., s_ba2=NULL)` projection quirk. `kdm_z` is our extra output:
 `(kdm − mean CA)/sd CA` of the fitting stratum's reference data.
 
 ## Provenance finding
@@ -62,32 +72,36 @@ They reproduce exactly (max diff < 1e-12) under the 2020-era `kdm_calc.R`
 `validation/make_golden.R` runs both vendored, unmodified R lineages
 (`kdm_calc.R`, `kdm_calc_2020.R`) on the BioAge NHANES data, hard-fails unless
 the 2020 lineage reproduces shipped `kdm0` (< 1e-8), and exports goldens.
-`validation/validate.py` then gates the Python port on the full data:
+Gates on the full data:
 
 | gate | scope | result |
 |---|---|---|
 | `bioage` vs live R (master) | params, scalars, 10,636 + 48,462 kdm values | max diff < 1e-11, 0 NA mismatches |
 | `bioage2020` vs shipped `kdm0` | 9,583 (NHANES3) + 8,243 (NHANES4) values | max diff < 1e-12, 0 NA mismatches |
 
-`test_kdm.py` (27 tests, runs offline from committed fixtures): R-golden parity
-for both parity modes incl. the projection quirk, analytic ground-truth
-recovery on the K&D generative model, weights ≡ row-duplication invariance,
-mode-equivalence identities on complete cases, missingness policies, grouping,
-and failure modes.
+`tests/` (29 tests): R-golden parity for both parity modes incl. the
+projection quirk (offline, from committed NHANES-derived fixtures), analytic
+ground-truth recovery on the K&D generative model, weights ≡ row-duplication
+invariance, mode-equivalence identities on complete cases, missingness
+policies, grouping, failure modes — plus the two full-NHANES gates above as
+pytest, auto-skipped unless the local data exists.
 
 Reproduce: install R pkgs `dplyr`, `survey`; put `NHANES3.rda`/`NHANES4.rda`
 (from the BioAge repo) in `data/`; then
 
-    Rscript validation/make_golden.R && python3 validation/validate.py && python3 -m pytest -q
+    Rscript validation/make_golden.R
+    .venv/bin/python validation/validate.py
+    .venv/bin/python -m pytest -q && .venv/bin/python -m mypy
 
 ## Files
 
-    kdm.py                      the API (fit / predict / recalibrate)
-    test_kdm.py                 pytest suite (offline, committed fixtures)
+    src/kdba/                   the package (core.py, errors.py, py.typed)
+    tests/                      pytest suite + committed NHANES-derived fixtures
     validation/kdm_calc.R       vendored upstream master (unmodified)
     validation/kdm_calc_2020.R  vendored upstream @ 08b13654 (unmodified)
     validation/make_golden.R    golden generator + kdm0 gate
-    validation/validate.py      full-NHANES end-to-end gates
+    validation/validate.py      full-NHANES end-to-end gates (standalone)
+    CHANGELOG.md                what changed vs the original research code, and why
 
 ## References
 
