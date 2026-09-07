@@ -1,10 +1,10 @@
 # kdba — Klemera–Doubal Biological Age
 
-![version](https://img.shields.io/badge/version-0.1.0-blue)
+[![version](https://img.shields.io/github/v/tag/odinokov/kdba?label=version)](https://github.com/odinokov/kdba/tags)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![mypy](https://img.shields.io/badge/mypy-strict-blue)
 [![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-![tests](https://img.shields.io/badge/tests-29%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-27%20passing%20%7C%202%20skipped-brightgreen)
 ![kdm0 parity](https://img.shields.io/badge/BioAge%20kdm0%20parity-%3C1e--12-brightgreen)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
@@ -14,17 +14,45 @@ the R [BioAge](https://github.com/dayoonkwon/BioAge) package lineage.
 Runtime deps: `numpy` + `pandas`; Python ≥ 3.10; fully typed (`py.typed`,
 mypy `--strict`).
 
+Not on PyPI — install from source (`[dev]` adds pytest/ruff/mypy, needed only
+to run the test suite):
+
 ```bash
-uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+git clone https://github.com/odinokov/kdba && cd kdba
+python -m venv .venv && .venv/bin/pip install -e .        # library only
+# or, with uv:  uv venv .venv && uv pip install -e .
+# add the toolchain to run the tests:  .venv/bin/pip install -e ".[dev]"
 ```
+
+Runnable as-is, on a synthetic cohort:
 
 ```python
-import kdba
+import numpy as np, pandas as pd, kdba
 
-fit = kdba.fit(ref, biomarkers, age="age", groups="gender")   # mode="klemera2006"
-out = kdba.predict(new_data, fit)
-# columns: kdm, kdm_advance, kdm_uncorrected, kdm_z, kdm_n_missing
+# biological age deviates from chronological age by ~6 years; markers track BA
+rng = np.random.default_rng(0)
+ca = rng.uniform(30, 75, 2000)
+ba = ca + rng.normal(0, 6, 2000)
+ref = pd.DataFrame({
+    "age": ca,
+    "sbp": 90 + 0.7 * ba + rng.normal(0, 8, 2000),
+    "crp": 0.4 + 0.02 * ba + rng.normal(0, 0.2, 2000),
+    "hba1c": 4.0 + 0.03 * ba + rng.normal(0, 0.3, 2000),
+    "alp": 45 + 0.4 * ba + rng.normal(0, 10, 2000),
+})
+
+fit = kdba.fit(ref, ["sbp", "crp", "hba1c", "alp"], age="age")   # mode="klemera2006"
+out = kdba.predict(ref.head(3), fit)
+print(out.round(2))
+#      kdm  kdm_advance  kdm_uncorrected  kdm_z  kdm_n_missing
+# 0  60.55         1.88            63.74   0.62              0
+# 1  44.11         1.97            47.46  -0.64              0
+# 2  30.42        -1.42            28.00  -1.68              0
 ```
+
+A weak panel (few markers, or markers barely tracking age) makes the estimated
+`s_BA²` non-positive; `klemera2006` raises `CalibrationError` rather than
+returning a silently sign-flipped estimate.
 
 API: `kdba.fit(data, biomarkers, age, mode, weights, groups, allow_missing)` →
 `KDMFit` (or `GroupedKDMFit` with `groups=`); `kdba.predict(data, fit)`;
@@ -140,7 +168,8 @@ Gates on the full data:
 | `bioage` vs live R (master) | params, scalars, 10,636 + 48,462 kdm values | max diff < 1e-11, 0 NA mismatches |
 | `bioage2020` vs shipped `kdm0` | 9,583 (NHANES3) + 8,243 (NHANES4) values | max diff < 1e-12, 0 NA mismatches |
 
-`tests/` (29 tests): R-golden parity for both parity modes incl. the
+`tests/` (29 tests; 27 run offline, the 2 full-NHANES gates skip without local
+data): R-golden parity for both parity modes incl. the
 projection quirk (offline, from committed NHANES-derived fixtures), analytic
 ground-truth recovery on the K&D generative model, weights ≡ row-duplication
 invariance, mode-equivalence identities on complete cases, missingness
@@ -171,6 +200,16 @@ independent implementation of the published method.
 This repo was produced from the original research code via the
 [research-to-package](https://github.com/odinokov/research-to-package/)
 workflow.
+
+## Contributing
+
+Issues and pull requests welcome at
+[github.com/odinokov/kdba](https://github.com/odinokov/kdba/issues). Numeric
+behavior is a parity spec: `.venv/bin/python -m pytest -q` and
+`.venv/bin/python -m mypy` must stay green, and any change touching the math in
+`src/kdba/core.py` needs the full R validation chain re-run (see Validation
+above) with unchanged diffs. Bug reports are most useful with the mode, the
+biomarker panel, and a minimal frame that reproduces.
 
 ## License
 
