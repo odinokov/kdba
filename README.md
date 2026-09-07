@@ -68,6 +68,10 @@ fit = kdba.fit(train, markers, age="age", mode="bioage2020", groups="gender")
 
 person = n4.dropna(subset=markers).sample(1, random_state=0)
 out = kdba.predict(person, fit)
+# kdm0 = the precomputed biological age shipped inside the BioAge NHANES4 data;
+# kdm  = the same quantity computed here from scratch. They agree to < 1e-12;
+# they print differently only because kdm goes through .round(2) while kdm0
+# is shown unrounded.
 print(pd.concat([person[["gender", "age", "kdm0"]], out.round(2)], axis=1).T)
 #                     29105
 # gender            1.00000
