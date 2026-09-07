@@ -6,6 +6,7 @@
 [![ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 ![tests](https://img.shields.io/badge/tests-29%20passing-brightgreen)
 ![kdm0 parity](https://img.shields.io/badge/BioAge%20kdm0%20parity-%3C1e--12-brightgreen)
+![license](https://img.shields.io/badge/license-MIT-green)
 
 Numerically validated Python implementation of the Klemera & Doubal (2006)
 biological age estimators, with bit-parity modes for both algorithms found in
@@ -166,6 +167,12 @@ independent implementation of the published method.
 This repo was produced from the original research code via the
 [research-to-package](https://github.com/odinokov/research-to-package/)
 workflow.
+
+## License
+
+MIT (see `LICENSE`) for the `kdba` package and everything else in this repo,
+except the two vendored BioAge R files in `validation/`, which remain GPL-3.0
+(notice and full text in `validation/LICENSE`).
 
 ## References
 

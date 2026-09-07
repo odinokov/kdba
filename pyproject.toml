@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Klemera-Doubal biological age estimation, validated against the K&D 2006 paper and the R BioAge package"
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "MIT" }
 authors = [{ name = "Denis Odinokov" }]
 dependencies = [
     # pinned range around the versions the original was validated with
