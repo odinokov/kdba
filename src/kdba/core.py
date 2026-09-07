@@ -422,7 +422,10 @@ def _contributions(data: pd.DataFrame, fit: KDMFit) -> tuple[FloatArray, FloatAr
     _require_columns(data, [*fit.biomarkers, fit.age_col])
     X = data[list(fit.biomarkers)].to_numpy(float)
     q, k, s = (v.to_numpy() for v in (fit.q, fit.k, fit.s))
-    C = (X - q) * (k / s**2)
+    with np.errstate(invalid="ignore"):
+        # R's NA_real_ is a signaling NaN; pyreadr-loaded .rda data keeps those
+        # bits, so plain arithmetic would emit RuntimeWarnings (values unchanged)
+        C = (X - q) * (k / s**2)
     obs_den = np.where(np.isnan(C), 0.0, (k / s) ** 2).sum(axis=1)
     return C, obs_den
 

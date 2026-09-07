@@ -30,6 +30,55 @@ API: `kdba.fit(data, biomarkers, age, mode, weights, groups, allow_missing)` →
 `kdba.recalibrate(fit, data)` re-estimates `s²`/`s_BA²` on a new population.
 Errors: `kdba.KDMError(ValueError)`, `kdba.CalibrationError`.
 
+## NHANES example
+
+End to end on the BioAge NHANES data (`pip install pyreadr requests` for the
+loader): train `bioage2020` per gender on NHANES III — the exact recipe behind
+the published `kdm0` columns — and estimate one NHANES IV person; the shipped
+`kdm0` value printed alongside is the parity receipt.
+
+```python
+from pathlib import Path
+
+import pandas as pd
+import pyreadr
+import requests
+
+import kdba
+
+
+def nhanes(name: str) -> pd.DataFrame:
+    p = Path(f"{name}.rda")
+    if not p.exists():
+        r = requests.get(
+            f"https://raw.githubusercontent.com/dayoonkwon/BioAge/master/data/{p.name}",
+            timeout=60,
+        )
+        r.raise_for_status()
+        p.write_bytes(r.content)
+    return pyreadr.read_r(p)[name]
+
+
+n3, n4 = nhanes("NHANES3"), nhanes("NHANES4")
+markers = ["fev", "sbp", "totchol", "hba1c", "albumin", "creat", "lncrp", "alp", "bun"]
+
+train = n3[n3.age.between(30, 75) & (n3.pregnant == 0)]
+fit = kdba.fit(train, markers, age="age", mode="bioage2020", groups="gender")
+
+person = n4.dropna(subset=markers).sample(1, random_state=0)
+out = kdba.predict(person, fit)
+print(pd.concat([person[["gender", "age", "kdm0"]], out.round(2)], axis=1).T)
+#                     29105
+# gender            1.00000
+# age              44.00000
+# kdm0             45.50835
+# kdm              45.51000
+# kdm_advance       1.51000
+# kdm_uncorrected  48.59000
+# kdm_z            -0.38000
+# kdm_n_missing     0.00000
+```
+
 ## Math
 
 Each biomarker is regressed on chronological age in the reference data:
