@@ -194,6 +194,8 @@ def fit(
     if mode not in MODES:
         raise KDMError(f"unknown mode {mode!r}; expected one of {MODES}")
     biomarkers = list(biomarkers)
+    if not biomarkers:
+        raise KDMError("at least one biomarker is required")
     if len(set(biomarkers)) != len(biomarkers):
         raise KDMError("duplicate biomarker names")
     if mode != "klemera2006":
@@ -227,13 +229,20 @@ def fit(
 
     if groups is None:
         return _fit_single(data, biomarkers, age, mode, w, allow_missing)
+    if data[groups].isna().any():
+        raise KDMError(f"group column {groups!r} contains missing values")
     return GroupedKDMFit(
         groups,
         {
             key: _fit_single(
-                sub, biomarkers, age, mode, w.loc[sub.index], allow_missing
+                data.iloc[rows],
+                biomarkers,
+                age,
+                mode,
+                w.take([int(row) for row in rows]),
+                allow_missing,
             )
-            for key, sub in data.groupby(groups)
+            for key, rows in data.groupby(groups).indices.items()
         },
     )
 
@@ -266,18 +275,29 @@ def predict(data: pd.DataFrame, fit: KDMFit | GroupedKDMFit) -> pd.DataFrame:
         KDMError: On missing columns, or a group value absent from the fit.
     """
     if isinstance(fit, GroupedKDMFit):
-        _require_columns(data, [fit.group_col])
-        unseen = set(data[fit.group_col].dropna().unique()) - set(fit.fits)
-        if unseen:
-            raise KDMError(
-                f"unknown group(s) {sorted(unseen, key=repr)!r}: "
-                f"fit has {sorted(fit.fits, key=repr)!r}"
+        _validate_groups(data, fit, require_all=False)
+        parts = []
+        positions = []
+        for key, rows in data.groupby(fit.group_col).indices.items():
+            positions.append(rows)
+            parts.append(_predict_single(data.iloc[rows], fit.fits[key]))
+        if not parts:
+            return pd.DataFrame(
+                columns=[
+                    "kdm",
+                    "kdm_advance",
+                    "kdm_uncorrected",
+                    "kdm_z",
+                    "kdm_n_missing",
+                ],
+                index=data.index,
             )
-        parts = [
-            _predict_single(sub, fit.fits[key])
-            for key, sub in data.groupby(fit.group_col)
-        ]
-        return pd.concat(parts).loc[data.index]
+        # Group positions, rather than index labels, restore the original row
+        # order. Index labels need not be unique.
+        order = np.argsort(np.concatenate(positions))
+        out = pd.concat(parts, ignore_index=True).iloc[order]
+        out.index = data.index
+        return out
     return _predict_single(data, fit)
 
 
@@ -294,15 +314,21 @@ def recalibrate(
     population while keeping the trained regressions.  With ``mode="bioage"``
     this reproduces R's ``kdm_calc(fit=..., s_ba2=NULL)`` behavior.
 
+    Grouped recalibration requires every fitted group and no unknown or
+    missing group values.
+
     Raises:
+        KDMError: On missing/invalid group values or insufficient usable rows.
         CalibrationError: (``klemera2006``) when the recomputed
             ``s_ba2 <= 0``; the R-parity modes warn instead.
     """
     if isinstance(fit, GroupedKDMFit):
+        _validate_groups(data, fit, require_all=True)
+        groups = data.groupby(fit.group_col).indices
         return GroupedKDMFit(
             fit.group_col,
             {
-                key: recalibrate(f, data[data[fit.group_col] == key])
+                key: recalibrate(f, data.iloc[groups[key]])
                 for key, f in fit.fits.items()
             },
         )
@@ -318,6 +344,27 @@ def _require_columns(data: pd.DataFrame, cols: Sequence[str]) -> None:
     missing = [c for c in cols if c not in data.columns]
     if missing:
         raise KDMError(f"column(s) not in data: {missing}")
+
+
+def _validate_groups(
+    data: pd.DataFrame, fit: GroupedKDMFit, *, require_all: bool
+) -> None:
+    """Validate group values before dispatching to stratum-specific fits."""
+    _require_columns(data, [fit.group_col])
+    values = data[fit.group_col]
+    if values.isna().any():
+        raise KDMError(f"group column {fit.group_col!r} contains missing values")
+    observed = set(values.unique())
+    unseen = observed - set(fit.fits)
+    if unseen:
+        raise KDMError(
+            f"unknown group(s) {sorted(unseen, key=repr)!r}: "
+            f"fit has {sorted(fit.fits, key=repr)!r}"
+        )
+    if require_all and (absent := set(fit.fits) - observed):
+        raise KDMError(
+            f"recalibration data is missing group(s) {sorted(absent, key=repr)!r}"
+        )
 
 
 def _wmean(x: FloatArray, w: FloatArray) -> float:
@@ -460,6 +507,11 @@ def _ba_e(
 
 def _s2(mode: str, ba_ca: FloatArray, w: FloatArray) -> tuple[float, int]:
     valid = np.isfinite(ba_ca)
+    required = 2 if mode == "bioage2020" else 1
+    if valid.sum() < required:
+        raise KDMError(
+            f"calibration needs at least {required} usable row(s), got {valid.sum()}"
+        )
     d, wv = ba_ca[valid], w[valid]
     mu = _wmean(d, wv)
     if mode == "bioage2020":  # R: sd(BA_CA)^2, ddof=1

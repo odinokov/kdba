@@ -348,6 +348,60 @@ def test_grouped_fit_dispatches_predictions_by_group():
         )
 
 
+def test_grouped_operations_support_duplicate_indexes():
+    a = synth(300, seed=40).assign(sex=1, w=1.0)
+    b = synth(300, seed=41).assign(sex=2, w=2.0)
+    data = pd.concat([a, b], ignore_index=True).sample(frac=1, random_state=4)
+    duplicate_index = data.set_index(pd.Series(0, index=data.index))
+
+    got_fit = kdba.fit(
+        duplicate_index, SYNTH_MARKERS, age="age", weights="w", groups="sex"
+    )
+    expected_fit = kdba.fit(
+        data.reset_index(drop=True),
+        SYNTH_MARKERS,
+        age="age",
+        weights="w",
+        groups="sex",
+    )
+    got = kdba.predict(duplicate_index, got_fit)
+    expected = kdba.predict(data.reset_index(drop=True), expected_fit)
+    assert got.shape == data.shape[:1] + (5,)
+    assert got.index.equals(duplicate_index.index)
+    np.testing.assert_allclose(got.to_numpy(), expected.to_numpy(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("all_missing", [False, True])
+def test_grouped_predict_rejects_missing_group_values(all_missing):
+    data = synth(500, seed=42).assign(sex=1)
+    gfit = kdba.fit(data, SYNTH_MARKERS, age="age", groups="sex")
+    probe = data.head(2).copy()
+    probe["sex"] = np.nan if all_missing else [1, np.nan]
+    with pytest.raises(kdba.KDMError, match="missing values"):
+        kdba.predict(probe, gfit)
+
+
+def test_grouped_fit_rejects_missing_group_values():
+    data = synth(500, seed=43).assign(sex=1)
+    data.loc[data.index[0], "sex"] = np.nan
+    with pytest.raises(kdba.KDMError, match="missing values"):
+        kdba.fit(data, SYNTH_MARKERS, age="age", groups="sex")
+
+
+def test_grouped_recalibrate_validates_group_coverage():
+    data = pd.concat(
+        [synth(300, seed=44).assign(sex=1), synth(300, seed=45).assign(sex=2)],
+        ignore_index=True,
+    )
+    gfit = kdba.fit(data, SYNTH_MARKERS, age="age", groups="sex")
+    with pytest.raises(kdba.KDMError, match="column"):
+        kdba.recalibrate(gfit, data.drop(columns="sex"))
+    with pytest.raises(kdba.KDMError, match="missing group"):
+        kdba.recalibrate(gfit, data[data.sex == 1])
+    with pytest.raises(kdba.KDMError, match="unknown group"):
+        kdba.recalibrate(gfit, data.assign(sex=3))
+
+
 def test_grouped_predict_rejects_unseen_group():
     data = synth(500, seed=12).assign(sex=1)
     gfit = kdba.fit(data, SYNTH_MARKERS, age="age", groups="sex")
@@ -404,6 +458,33 @@ def test_nonpositive_s_ba2_raises_in_paper_mode_and_warns_in_compat():
     with pytest.warns(UserWarning, match="s_ba2"):
         rc = kdba.recalibrate(fc, probe)
     assert rc.s_ba2 < 0
+
+
+@pytest.mark.parametrize("mode", kdba.MODES)
+@pytest.mark.parametrize("kind", ["empty", "all_missing"])
+def test_recalibrate_requires_usable_rows(mode, kind):
+    data = synth(500, seed=46)
+    f = kdba.fit(data, SYNTH_MARKERS, age="age", mode=mode)
+    probe = (
+        data.iloc[:0]
+        if kind == "empty"
+        else data.head().assign(**{m: np.nan for m in SYNTH_MARKERS})
+    )
+    with pytest.raises(kdba.KDMError, match="usable row"):
+        kdba.recalibrate(f, probe)
+
+
+def test_2020_recalibrate_requires_two_usable_rows():
+    data = synth(500, seed=47)
+    f = kdba.fit(data, SYNTH_MARKERS, age="age", mode="bioage2020")
+    with pytest.raises(kdba.KDMError, match="at least 2"):
+        kdba.recalibrate(f, data.head(1))
+
+
+@pytest.mark.parametrize("mode", kdba.MODES)
+def test_empty_biomarker_panel_raises(mode):
+    with pytest.raises(kdba.KDMError, match="at least one biomarker"):
+        kdba.fit(synth(100, seed=48), [], age="age", mode=mode)
 
 
 def test_degenerate_inputs_raise():
